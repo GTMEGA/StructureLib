@@ -4,6 +4,7 @@ import com.gtnewhorizon.structurelib.StructureLib;
 import com.gtnewhorizon.structurelib.StructureLibAPI;
 import com.gtnewhorizon.structurelib.alignment.IAlignment;
 import com.gtnewhorizon.structurelib.alignment.enumerable.ExtendedFacing;
+import com.gtnewhorizon.structurelib.events.BlockPlacerProvider;
 import com.gtnewhorizon.structurelib.events.SurvivalConstructionEvent;
 import com.gtnewhorizon.structurelib.item.ItemBlockInfoProvider;
 import com.gtnewhorizon.structurelib.item.IBlockInfoProvider;
@@ -18,6 +19,7 @@ import lombok.var;
 
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
@@ -82,66 +84,55 @@ public class ConstructableUtility {
                     if (callbackable != null) {
                         val callback = new OnElementScanCallback();
 
-                        val startEvent = new SurvivalConstructionEvent.Start(aPlayer, aStack, aWorld, aX, aY, aZ);
+                        val startEvent = new SurvivalConstructionEvent.Start(aPlayer, aStack, aWorld, aX, aY, aZ, LIMIT);
                         MinecraftForge.EVENT_BUS.post(startEvent);
 
                         callbackable.runCallback(aPlayer, aX, aY, aZ, aStack, callback);
 
                         var placedBlocks = 0;
 
-                        for (int i = 0; i < aPlayer.inventory.mainInventory.length; i++) {
-                            val itemstack = aPlayer.inventory.mainInventory[i];
+                        val blockInfoSet = callback.blocksToPlace.keySet();
 
-                            if (itemstack == null) {
-                                continue;
+                        val inventoryProvider = new InventoryProvider(aPlayer.inventory);
+
+                        main_loop:
+                        for (var iterator = blockInfoSet.iterator(); placedBlocks < startEvent.placeLimit && iterator.hasNext(); ) {
+                            val blockInfoToCheck = iterator.next();
+
+                            BlockInfo blockInfoToUse = null;
+                            if (startEvent.extraProvider != null) {
+                                blockInfoToUse = startEvent.extraProvider.getInfo(blockInfoToCheck);
                             }
-
-                            IBlockInfoProvider blockInfoProvider = null;
-
-                            if (itemstack.getItem() instanceof IBlockInfoProvider) {
-                                blockInfoProvider = ((IBlockInfoProvider) itemstack.getItem());
-                            } else if (itemstack.getItem() != null && ItemBlock.class.equals(itemstack.getItem().getClass())) {
-                                blockInfoProvider = new ItemBlockInfoProvider(itemstack);
+                            if (blockInfoToUse == null) {
+                                blockInfoToUse = inventoryProvider.getInfo(blockInfoToCheck);
                             }
+                            if (blockInfoToUse == null) continue;
 
-                            if (blockInfoProvider == null) {
-                                continue;
-                            }
+                            // blockInfoToUse might not be *exactly* the same as blockInfoToCheck
+                            val positions = callback.blocksToPlace.get(blockInfoToCheck);
 
-                            val blockInfoSet = callback.blocksToPlace.keySet();
-                            for (var iterator = blockInfoSet.iterator(); placedBlocks < LIMIT && iterator.hasNext(); ) {
-                                val blockInfoToCheck = iterator.next();
-                                if (!blockInfoProvider.matches(itemstack, blockInfoToCheck)) {
-                                    continue;
+                            while (!positions.isEmpty()) {
+                                if (placedBlocks >= startEvent.placeLimit) {
+                                    break main_loop;
                                 }
 
-                                val blockInfoToUse = blockInfoProvider.getBlockInfo(itemstack);
+                                val position = positions.poll();
 
-                                // blockInfoToUse might not be *exactly* the same as blockInfoToCheck
-                                val positions = callback.blocksToPlace.get(blockInfoToCheck);
+                                val x = position.get0();
+                                val y = position.get1();
+                                val z = position.get2();
 
-                                if (positions.isEmpty()) {
-                                    continue;
-                                }
+                                val block = aWorld.getBlock(x, y, z);
 
-                                while (!positions.isEmpty() && placedBlocks < LIMIT) {
-                                    val position = positions.poll();
+                                if ((block.isAir(aWorld, x, y, z) || block.isReplaceable(aWorld, x, y, z)) && inventoryProvider.canPlaceCurrent(blockInfoToUse)) {
+                                    val didPlace = aWorld.setBlock(x, y, z, blockInfoToUse.block, blockInfoToUse.meta, 3);
 
-                                    val x = position.get0();
-                                    val y = position.get1();
-                                    val z = position.get2();
+                                    if (didPlace) {
+                                        blockInfoToUse.block.onBlockPlacedBy(aWorld, x, y, z, aPlayer, inventoryProvider.getCurrentStack(blockInfoToUse));
+                                        blockInfoToUse.block.onPostBlockPlaced(aWorld, x, y, z, blockInfoToUse.meta);
 
-                                    if (aWorld.isAirBlock(x, y, z) && aPlayer.inventory.mainInventory[i] != null) {
-                                        val didPlace = aWorld.setBlock(x, y, z, blockInfoToUse.block, blockInfoToUse.meta, 3);
-
-                                        if (didPlace) {
-                                            blockInfoToUse.block.onBlockPlacedBy(aWorld, x, y, z, aPlayer, itemstack);
-                                            blockInfoToUse.block.onPostBlockPlaced(aWorld, x, y, z, blockInfoToUse.meta);
-
-                                            aPlayer.inventory.decrStackSize(i, 1);
-
-                                            placedBlocks++;
-                                        }
+                                        inventoryProvider.decreaseCurrent(blockInfoToUse);
+                                        placedBlocks++;
                                     }
                                 }
                             }
@@ -199,6 +190,62 @@ public class ConstructableUtility {
             }
         }
         return false;
+    }
+
+
+    private static class InventoryProvider implements BlockPlacerProvider {
+        InventoryPlayer inventory;
+        int currentIndex = 0;
+        BlockInfo lastInfo = null;
+
+        public InventoryProvider(InventoryPlayer inventory) {
+            this.inventory = inventory;
+        }
+
+        @Override
+        public BlockInfo getInfo(BlockInfo info) {
+            if (lastInfo != info) currentIndex = 0;
+            for (currentIndex = 0; currentIndex < inventory.mainInventory.length; currentIndex++) {
+                val itemstack = inventory.mainInventory[currentIndex];
+
+                if (itemstack == null) {
+                    continue;
+                }
+                IBlockInfoProvider blockInfoProvider = null;
+
+                if (itemstack.getItem() instanceof IBlockInfoProvider) {
+                    blockInfoProvider = ((IBlockInfoProvider) itemstack.getItem());
+                } else if (itemstack.getItem() != null && ItemBlock.class.equals(itemstack.getItem().getClass())) {
+                    blockInfoProvider = new ItemBlockInfoProvider(itemstack);
+                }
+
+                if (blockInfoProvider == null) {
+                    continue;
+                }
+
+                if (!blockInfoProvider.matches(itemstack, info)) {
+                    continue;
+                }
+
+                return blockInfoProvider.getBlockInfo(itemstack);
+            }
+            return null;
+        }
+
+        @Override
+        public void decreaseCurrent(BlockInfo stack) {
+            inventory.decrStackSize(currentIndex, 1);
+        }
+
+        @Override
+        public boolean canPlaceCurrent(BlockInfo stack) {
+            return inventory.mainInventory[currentIndex] != null;
+        }
+
+        @Override
+        public ItemStack getCurrentStack(BlockInfo stack) {
+            return inventory.mainInventory[currentIndex];
+        }
     }
 
     @SuppressWarnings("rawtypes")
