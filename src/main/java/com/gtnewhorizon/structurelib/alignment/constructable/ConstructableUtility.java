@@ -20,6 +20,7 @@ import lombok.var;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.entity.player.InventoryPlayer;
+import net.minecraft.init.Blocks;
 import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
@@ -98,13 +99,18 @@ public class ConstructableUtility {
                         main_loop:
                         for (var iterator = blockInfoSet.iterator(); placedBlocks < startEvent.placeLimit && iterator.hasNext(); ) {
                             val blockInfoToCheck = iterator.next();
+                            if (blockInfoToCheck.block == null || blockInfoToCheck.block == Blocks.air) continue;
 
                             BlockInfo blockInfoToUse = null;
+                            BlockPlacerProvider currentProvider = null;
+
                             if (startEvent.extraProvider != null) {
                                 blockInfoToUse = startEvent.extraProvider.getInfo(blockInfoToCheck);
+                                currentProvider = startEvent.extraProvider;
                             }
                             if (blockInfoToUse == null) {
                                 blockInfoToUse = inventoryProvider.getInfo(blockInfoToCheck);
+                                currentProvider = inventoryProvider;
                             }
                             if (blockInfoToUse == null) continue;
 
@@ -124,14 +130,14 @@ public class ConstructableUtility {
 
                                 val block = aWorld.getBlock(x, y, z);
 
-                                if ((block.isAir(aWorld, x, y, z) || block.isReplaceable(aWorld, x, y, z)) && inventoryProvider.canPlaceCurrent(blockInfoToUse)) {
+                                if ((block.isAir(aWorld, x, y, z) || block.isReplaceable(aWorld, x, y, z)) && currentProvider.canPlaceCurrent(blockInfoToUse)) {
                                     val didPlace = aWorld.setBlock(x, y, z, blockInfoToUse.block, blockInfoToUse.meta, 3);
 
                                     if (didPlace) {
-                                        blockInfoToUse.block.onBlockPlacedBy(aWorld, x, y, z, aPlayer, inventoryProvider.getCurrentStack(blockInfoToUse));
+                                        blockInfoToUse.block.onBlockPlacedBy(aWorld, x, y, z, aPlayer, currentProvider.getCurrentStack(blockInfoToUse));
                                         blockInfoToUse.block.onPostBlockPlaced(aWorld, x, y, z, blockInfoToUse.meta);
 
-                                        inventoryProvider.decreaseCurrent(blockInfoToUse);
+                                        currentProvider.decreaseCurrent(blockInfoToUse);
                                         placedBlocks++;
                                     }
                                 }
@@ -233,13 +239,14 @@ public class ConstructableUtility {
         }
 
         @Override
-        public void decreaseCurrent(BlockInfo stack) {
-            inventory.decrStackSize(currentIndex, 1);
+        public boolean canPlaceCurrent(BlockInfo stack) {
+            if (currentIndex >= inventory.mainInventory.length) return false;
+            return inventory.mainInventory[currentIndex] != null;
         }
 
         @Override
-        public boolean canPlaceCurrent(BlockInfo stack) {
-            return inventory.mainInventory[currentIndex] != null;
+        public void decreaseCurrent(BlockInfo stack) {
+            inventory.decrStackSize(currentIndex, 1);
         }
 
         @Override
