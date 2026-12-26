@@ -25,6 +25,10 @@ minecraft_fp {
             repoName = "mega"
         }
     }
+
+    core {
+        accessTransformerFile = "structurelib_at.cfg"
+    }
 }
 
 repositories {

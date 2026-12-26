@@ -5,6 +5,9 @@ import com.google.common.collect.HashBiMap;
 import com.gtnewhorizon.structurelib.ConfigurationHandler;
 import com.gtnewhorizon.structurelib.entity.fx.EntityFXBlockHint;
 import com.gtnewhorizon.structurelib.entity.fx.WeightlessParticleFX;
+import com.gtnewhorizon.structurelib.render.SeeTroughParticleRenderer;
+
+import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import net.minecraft.block.Block;
@@ -33,7 +36,8 @@ public class ClientProxy extends CommonProxy {
     }
 
     public static void followHintParticle(World world, EntityFXBlockHint hint,int x, int y, int z) {
-        Minecraft.getMinecraft().effectRenderer.addEffect(hint);
+//        Minecraft.getMinecraft().effectRenderer.addEffect(hint);
+        SeeTroughParticleRenderer.INSTANCE.addFX(hint);
         ensureHinting();
         if (ConfigurationHandler.INSTANCE.isRemoveCollidingHologram()) {
             HintParticleInfo info = new HintParticleInfo(x, y, z, currentHints);
@@ -158,6 +162,8 @@ public class ClientProxy extends CommonProxy {
     @Override
     public void preInit(FMLPreInitializationEvent e) {
         MinecraftForge.EVENT_BUS.register(new ForgeEventHandler());
+        FMLCommonHandler.instance().bus().register(SeeTroughParticleRenderer.INSTANCE);
+        MinecraftForge.EVENT_BUS.register(SeeTroughParticleRenderer.INSTANCE);
     }
 
     private static class HintParticleInfo {
